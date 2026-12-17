@@ -83,6 +83,28 @@ Set the five PowerShell variables to the chosen numbers first. Use `--resume` on
 
 The separate `--pilot` option on the study command selects the 10% and 100% budgets only. It still evaluates held-out sites, so avoid using those scores to tune settings.
 
+### Reproducing the complete run
+
+The full comparison uses the deduplicated cohort, all six label budgets, three paired seeds and four held-out site groups. The classifier has a fixed schedule of three epochs, batch 16 and AdamW with learning rate 0.001 and weight decay 0.01. The common label-efficiency threshold is the original model's pooled macro-F1 at 100% labels minus two percentage points. The one-point reproducibility check is separate.
+
+Run these commands from the repository root with the Python environment above. Use a new destination. `$pilot` must point to the completed development pilot with its matched four-pass checkpoint. Check the exit status after each step. The first command starts a full adaptation.
+
+```powershell
+$run = "runs/full01"
+$pilot = "runs/design01"
+& $python -m poultry.adapt --out "$run/ssl" --epochs 4 --clips-per-recording 1 --batch 2 --workers 4 --seed 234 --lr 0.000005 --ema 0.998 --verify-steps
+& $python -m poultry.verify_training "$run/ssl" $pilot
+& $python -m poultry.study_cache $run $pilot
+& $python -m poultry.study --adapted "$run/ssl/adapted.pt" --out "$run/paired" --cohort unique --head-epochs 3 --margin-pp 2 --grouped
+& $python -m poultry.study_report $run --verify-heads --tables "$run/tables"
+```
+
+The training check compares the complete final student, predictor, teacher and optimizer state with the four-pass pilot. For each update it also compares the loss, gradient norm and sampled parameter changes. The cache command checks the two teachers against the original 600-label F02 development draws before the main classifier study. That restricted split excludes JARTU. The study's separate F02 fold uses all three other site groups for its training pool.
+
+The grouped mode keeps each classifier's training independent. For one teacher and training draw, it stages frequently reused tokens on the GPU and in host memory, checking their bytes against the file. Other rows are read on demand. Once all classifiers for a site finish training, they score the same test batches in evaluation mode. Each fit stores the initial classifier hash, epoch order hashes, loss history, timings and checkpoint. To recover an interrupted grouped run, add `--resume` to the same study command. It checks settings and loads matching saved heads. The last command verifies the training and evaluation indices, teacher pairing, initializations, data order, final heads and metrics. It writes a local `report.json`.
+
+The two feature caches occupy about 98 GB combined. Full SSL checkpoints, classifier weights and per-clip predictions are local and ignored by Git.
+
 ### What is held fixed
 
 - The pilot samples 16 RGB frames every fourth source frame at a random start. It draws a square crop of side 640, 800 or 960 pixels at a random position and applies one horizontal flip decision for the whole sequence. Each crop is resized to 224 × 224. Sampling is uniform over recordings per complete pass. Empty floor and marked birds can occur. Audit crop coverage before settling on this scheme.

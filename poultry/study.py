@@ -1,12 +1,13 @@
 """Paired label-efficiency curves. Never invoked by the timing benchmark."""
 import argparse
 import json
+import time
 from pathlib import Path
 from statistics import mean, stdev
 
 import torch
 
-from .engine import write_json
+from .engine import tensor_digest, write_json
 from .jepa import SHA256, WEIGHTS, check_weights, deterministic, load_weights
 from .media import BUDGETS, ROOT, SITES, audit, manifest, split
 from .probes import extract, fit, metrics
@@ -58,6 +59,7 @@ def summarize(results, rows, seeds, budgets, margin_pp):
 
 
 def main():
+    start = time.time()
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--adapted", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
@@ -65,7 +67,12 @@ def main():
     p.add_argument("--margin-pp", required=True, type=float, help="Full-label reference gap, in points")
     p.add_argument("--head-epochs", type=int, required=True)
     p.add_argument("--pilot", action="store_true", help="Only the 10 and 100 percent budgets")
+    p.add_argument("--grouped", action="store_true",
+                   help="Keep independent training and share validation reads across heads")
+    p.add_argument("--resume", action="store_true", help="Restore saved heads in a grouped run")
     args = p.parse_args()
+    if args.resume and not args.grouped:
+        p.error("Only grouped runs save individual head checkpoints")
     if not 0 <= args.margin_pp < 100 or args.head_epochs < 1:
         p.error("Check margin and head epochs")
     seeds = [234, 235, 236]
@@ -77,10 +84,18 @@ def main():
     checkpoint = load_weights(args.adapted)
     if checkpoint.get("config", {}).get("base_sha256") != SHA256 or not checkpoint.get("epochs"):
         raise ValueError("Expected an adapted study checkpoint. Timing checkpoints are excluded.")
-    args.out.mkdir(parents=True, exist_ok=False)
-    write_json(args.out / "settings.json", dict(
+    settings = dict(
         adaptation=checkpoint["config"], epochs=checkpoint["epochs"], seeds=seeds,
-        budgets=budgets, cohort=args.cohort, head_epochs=args.head_epochs, margin_pp=args.margin_pp))
+        budgets=list(budgets), cohort=args.cohort, head_epochs=args.head_epochs,
+        margin_pp=args.margin_pp, grouped=args.grouped, batch=16, lr=0.001, weight_decay=0.01,
+        adapted_sha256=tensor_digest(checkpoint["target_encoder"].values()))
+    if args.resume:
+        if settings != json.loads((args.out / "settings.json").read_text(encoding="utf8")):
+            raise ValueError("Study settings differ from saved run")
+    else:
+        args.out.mkdir(parents=True, exist_ok=False)
+        write_json(args.out / "settings.json", settings)
+        write_json(args.out / "timing.json", dict(start=start))
     del checkpoint
     results = {"A": {}, "B": {}}
     for arm, path in [("A", WEIGHTS), ("B", args.adapted)]:
@@ -88,6 +103,12 @@ def main():
         features = extract(path, indices, rows, ROOT / "features")
         print(arm, Path(features.filename).stem, flush=True)
         torch.cuda.empty_cache()
+        if args.grouped:
+            from .grouped import evaluate
+            results[arm] = evaluate(arm, features, indices, rows, seeds, budgets,
+                                    args.head_epochs, args.out)
+            del features
+            continue
         for site in SITES:
             for seed in seeds:
                 for pct in budgets:
@@ -101,6 +122,10 @@ def main():
         del features
     summary = summarize(results, rows, seeds, budgets, args.margin_pp)
     write_json(args.out / "summary.json", summary)
+    timing = json.loads((args.out / "timing.json").read_text(encoding="utf8"))
+    timing["end"] = time.time()
+    timing["wall_s"] = timing["end"]-timing["start"]
+    write_json(args.out / "timing.json", timing)
     print(json.dumps(summary["pooled"], indent=2))
 
 

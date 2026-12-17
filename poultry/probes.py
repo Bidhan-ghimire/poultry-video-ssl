@@ -84,14 +84,21 @@ def extract(path, indices, rows, directory, batch=4, workers=4, deadline=float("
     return store
 
 
-def train_head(tokens_for, y, nclasses, train, seed, epochs, batch, lr, deadline):
+def train_head(tokens_for, y, nclasses, train, seed, epochs, batch, lr, deadline, profile=None):
     """One seeded attentive classifier. Keep training independent of test labels."""
     deterministic(seed)
     model = probe(nclasses)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, fused=True)
     rng = np.random.default_rng(seed)
     training = []
+    last = None
+    if profile is not None:
+        begin, end = [torch.cuda.Event(enable_timing=True) for _ in range(2)]
+        torch.cuda.reset_peak_memory_stats()
+        initial = tensor_digest(model.state_dict().values())
     for epoch in range(epochs):
+        started = time.perf_counter()
+        gpu_s, input_s, gap_s = 0., 0., None
         model.train()
         order = rng.permutation(train)
         loss_sum = 0
@@ -99,15 +106,35 @@ def train_head(tokens_for, y, nclasses, train, seed, epochs, batch, lr, deadline
             check_deadline(deadline)
             ids = order[start:start+batch]
             opt.zero_grad(set_to_none=True)
+            if profile is not None:
+                request = time.perf_counter()
+            tokens = tokens_for(ids)
+            if profile is not None:
+                ready = time.perf_counter()
+                input_s += ready-request
+                if start == 0 and last is not None:
+                    gap_s = ready-last
+                begin.record()
             with torch.autocast("cuda", dtype=torch.bfloat16):
-                output = model(tokens_for(ids)).float()
+                output = model(tokens).float()
             loss = F.cross_entropy(output, torch.from_numpy(y[ids]).cuda())
             if not torch.isfinite(loss):
                 raise FloatingPointError("Nonfinite classification loss")
             loss.backward()
             opt.step()
+            if profile is not None:
+                end.record()
+                end.synchronize()
+                gpu_s += begin.elapsed_time(end)/1000
             loss_sum += len(ids) * loss.item()
+            del tokens
         training.append(loss_sum / len(train))
+        if profile is not None:
+            last = time.perf_counter()
+            profile.append(dict(epoch_s=last-started, gpu_s=gpu_s, exposed_wait_s=input_s,
+                                gap_s=gap_s, peak_mib=torch.cuda.max_memory_allocated()/2**20,
+                                initial_head_sha256=initial,
+                                order_sha256=hashlib.sha256(order.astype("<i8").tobytes()).hexdigest()))
     return model.eval(), training
 
 

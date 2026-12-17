@@ -32,6 +32,8 @@ def main():
     p.add_argument("--lr", type=float, default=5e-6)
     p.add_argument("--ema", type=float, default=0.998)
     p.add_argument("--resume", action="store_true")
+    p.add_argument("--verify-steps", action="store_true",
+                   help="Record input, mask and sampled update hashes for comparison to a pilot")
     args = p.parse_args()
     balanced = args.clips_per_recording is not None
     if not balanced and args.distinct_times is not None:
@@ -74,7 +76,8 @@ def main():
             jobs = balanced_pass(sources, args.seed, index, distinct) if balanced else None
             torch.cuda.reset_peak_memory_stats()
             result, last = train_epoch(model, sources, args.seed+index, count, args.batch,
-                                       args.workers, previous_end=last, verify=False, jobs=jobs)
+                                       args.workers, previous_end=last, verify=args.verify_steps,
+                                       jobs=jobs)
             result.update(epoch=epoch+1, recording_pass=index+1)
             history.append(result)
         save_atomic(latest, {**model.state(), "optimizer": model.opt.state_dict(),
