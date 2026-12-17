@@ -1,0 +1,137 @@
+"""Fixed-view frozen features, paired attentive probes and site-aware metrics."""
+
+import hashlib
+import json
+import time
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+
+from .engine import ordered_map, tensor_digest, write_json
+from .jepa import deterministic, frozen, normalize, probe
+from .media import DATA, chicken_clip
+
+
+def metrics(truth, predicted, labels):
+    k = len(labels)
+    confusion = np.zeros((k, k), dtype=np.int64)
+    np.add.at(confusion, (truth, predicted), 1)
+    support, guesses, correct = confusion.sum(1), confusion.sum(0), confusion.diagonal()
+    present = support > 0
+    f1 = 2 * correct / np.maximum(support + guesses, 1)
+    return dict(macro_f1=float(f1[present].mean()),
+                accuracy=float(correct.sum() / support.sum()),
+                recall={label: float(correct[i] / support[i]) if present[i] else None
+                        for i, label in enumerate(labels)},
+                false_positives=dict(zip(labels, (guesses - correct).tolist())),
+                classes=labels, confusion=confusion.tolist())
+
+
+def check_deadline(limit):
+    if time.monotonic() >= limit:
+        raise TimeoutError("Benchmark deadline reached")
+
+
+def extract(path, indices, rows, directory, batch=4, workers=4, deadline=float("inf")):
+    """Cache token features in bfloat16 without labels, per encoder and clip list."""
+    directory = Path(directory)
+    directory.mkdir(parents=True, exist_ok=True)
+    if len(set(indices)) != len(indices):
+        raise ValueError("Duplicate feature index")
+    encoder = frozen(path)
+    key = tensor_digest(encoder.state_dict().values())
+    names = [rows[i]["clip"] for i in indices]
+    names_sha = hashlib.sha256(chr(10).join(names).encode()).hexdigest()
+    name = key[:16] + "-" + names_sha[:16]
+    cache = directory / (name + ".npy")
+    done = directory / (name + ".json")
+    shape = (len(indices), 1568, 1024)
+    if done.exists() and cache.exists():
+        info = json.loads(done.read_text(encoding="utf8"))
+        stored = np.load(cache, mmap_mode="r+")
+        if (info["target_encoder"] != key or info["clips"] != names
+                or stored.shape != shape or stored.dtype != np.uint16):
+            raise ValueError("Invalid cache metadata")
+        return stored
+    store = np.lib.format.open_memmap(cache, mode="w+", dtype=np.uint16, shape=shape)
+    start = time.monotonic()
+    with zipfile.ZipFile(DATA / "ChickenAct" / "ChickenAct.zip") as z, torch.no_grad():
+        def read(clip):
+            try:
+                return chicken_clip(z.read(clip))
+            except Exception as e:
+                raise ValueError(f"Decode failed: {clip}") from e
+        clips = ordered_map(read, names, workers)
+        try:
+            for offset in range(0, len(names), batch):
+                check_deadline(deadline)
+                n = min(batch, len(names) - offset)
+                data = normalize([next(clips) for _ in range(n)])
+                with torch.autocast("cuda", dtype=torch.bfloat16):
+                    x = encoder(data)
+                if not torch.isfinite(x).all():
+                    raise FloatingPointError("Invalid encoder features")
+                store[offset:offset+n] = x.to(torch.bfloat16).view(torch.uint16).cpu().numpy()
+                if offset % 256 == 0:
+                    print(f"  {offset+n}/{len(names)}  {time.monotonic()-start:.1f} s", flush=True)
+        finally:
+            clips.close()
+    store.flush()
+    write_json(done, dict(target_encoder=key, clips=names, seconds=time.monotonic()-start))
+    return store
+
+
+def fit(cache, indices, rows, train, test, seed, epochs=3, batch=16, lr=0.001,
+        deadline=float("inf"), keep_predictions=False):
+    if set(train) & set(test) or not train or not test:
+        raise ValueError("Empty or overlapping split")
+    train_sites = {rows[i]["test_site_group"] for i in train}
+    if train_sites & {rows[i]["test_site_group"] for i in test}:
+        raise ValueError("Sites overlap")
+    labels = sorted({row["class"] for row in rows})
+    lookup = {idx: i for i, idx in enumerate(indices)}
+    y = np.array([labels.index(r["class"]) for r in rows], dtype=np.int64)
+    deterministic(seed)
+    model = probe(len(labels))
+    opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, fused=True)
+
+    def logits(items):
+        stored = np.asarray(cache[[lookup[int(i)] for i in items]])
+        tokens = torch.from_numpy(stored).view(torch.bfloat16).cuda()
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            return model(tokens).float()
+
+    rng = np.random.default_rng(seed)
+    training = []
+    for epoch in range(epochs):
+        model.train()
+        order = rng.permutation(train)
+        loss_sum = 0
+        for start in range(0, len(train), batch):
+            check_deadline(deadline)
+            ids = order[start:start+batch]
+            opt.zero_grad(set_to_none=True)
+            loss = F.cross_entropy(logits(ids), torch.from_numpy(y[ids]).cuda())
+            if not torch.isfinite(loss):
+                raise FloatingPointError("Nonfinite classification loss")
+            loss.backward()
+            opt.step()
+            loss_sum += len(ids) * loss.item()
+        training.append(loss_sum / len(train))
+    model.eval()
+    predicted = []
+    with torch.no_grad():
+        for start in range(0, len(test), batch):
+            check_deadline(deadline)
+            predicted.extend(logits(test[start:start+batch]).argmax(dim=-1).tolist())
+    result = metrics(y[test], predicted, labels)
+    result.update(train=len(train), evaluation=len(test), epochs=epochs, seed=seed,
+                  lr=lr, batch=batch, training_loss=training,
+                  head_sha256=tensor_digest(model.state_dict().values()),
+                  predictions_sha256=hashlib.sha256(np.array(predicted, dtype="<i8").tobytes()).hexdigest())
+    if keep_predictions:
+        result.update(test_indices=test, predictions=predicted, train_indices=train)
+    return result

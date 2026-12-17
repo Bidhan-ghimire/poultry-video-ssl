@@ -13,6 +13,14 @@ We plan to start with two copies of the same V-JEPA ViT-L checkpoint. One keeps 
 - **Label efficiency.** How many labeled training clips does each model need to reach the same macro-F1 target?
 - **Cross-site generalization.** With 10% of training clips labeled, how does macro-F1 change when we hold out each of four site groups in turn?
 
+## Implementation
+
+The [experiment guide](docs/experiments.md) covers setup, archive validation, the paired timing test, continued self-supervised training and the frozen classifier comparison. The commands for the study are separate from the benchmark.
+
+The [first timing benchmark](docs/benchmark-2026-12-17.md) measured 3.81× higher training throughput with four decoding workers on a 223-window pass. Both loaders produced identical final model weights. The A/B comparison of label efficiency is still pending.
+
+Use `python -m poultry.prepare` after setup to audit the data and generate nested subsets. The original release and a deduplicated cohort are available for separate comparisons. The published site manifest always describes the original release.
+
 ## Study materials
 
 - The [study plan](<Study plan.md>) covers label budgets, controls and evaluation.

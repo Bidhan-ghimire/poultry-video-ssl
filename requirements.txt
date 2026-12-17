@@ -1,0 +1,6 @@
+# Python 3.12. Install the PyTorch build separately (docs/experiments.md).
+av==16.1.0
+numpy==2.3.5
+pillow==12.2.0
+pyyaml==6.0.3
+pytest==8.4.2
