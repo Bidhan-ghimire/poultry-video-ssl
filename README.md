@@ -1,13 +1,22 @@
 # Poultry video classification with self-supervised learning
 
-Can continued pretraining on unlabeled broiler footage reduce the number of labeled clips needed to recognize chicken behavior at a new site?
+![Proposed research framework comparing the original V-JEPA encoder with one adapted on unlabeled Big Broiler footage. Both are frozen and evaluated on the same six ChickenAct label budgets at held-out sites.](docs/research-framework.drawio.png)
+
+**Proposed research framework** · [Editable draw.io source](docs/research-framework.drawio) · [Full-resolution PNG](docs/research-framework.drawio.png)
+
+Can self-supervised pretraining on unlabeled broiler footage reduce the number of labeled clips needed to classify chicken behavior and improve performance on unseen farms?
 
 ## Study design
 
-Compare the original V-JEPA encoder with a copy that receives additional self-supervised training on [Big Broiler](https://github.com/decide-ugent/big-broiler-dataset#unlabelled-data-download-optional). Freeze each encoder, train matched classifiers on the same subsets of ChickenAct, and measure macro-F1 at held-out sites. The study is in the planning stage.
+We plan to start with two copies of the same V-JEPA ViT-L checkpoint. One keeps its original weights. The other continues self-supervised training on unlabeled [Big Broiler](https://github.com/decide-ugent/big-broiler-dataset#unlabelled-data-download-optional) videos. We will then freeze both encoders and train separate attentive classifiers on identical subsets of [ChickenAct](https://zenodo.org/records/20672799).
 
-- [Study plan](<Study plan.md>) covers label budgets, controls and evaluation.
-- [ChickenAct site groups](<ChickenAct site groups.csv>) assigns 15,250 clips to four proposed evaluation groups. For each fold, hold out one value of `test_site_group`. The two JARTU collections share a location and are grouped together. Use `paper_farm` to reproduce the original five groups.
+- **Label efficiency.** How many labeled training clips does each model need to reach the same macro-F1 target?
+- **Cross-site generalization.** With 10% of training clips labeled, how does macro-F1 change when we hold out each of four site groups in turn?
+
+## Study materials
+
+- The [study plan](<Study plan.md>) covers label budgets, controls and evaluation.
+- The [ChickenAct site manifest](<ChickenAct site groups.csv>) assigns 15,250 clips to four proposed evaluation groups. For each fold, hold out one value of `test_site_group`. The two JARTU collections share a location and are grouped together. Use `paper_farm` to reproduce the original five groups.
 
 ## Data credit
 
