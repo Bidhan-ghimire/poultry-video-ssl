@@ -7,7 +7,7 @@ import random
 import struct
 import zipfile
 from collections import Counter, defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import av
@@ -111,6 +111,31 @@ def schedule(sources, count, seed):
             if len(windows) == count:
                 break
     return windows
+
+
+def balanced_pass(sources, seed, epoch, distinct=128):
+    """One window per source, visiting both halves, all quarters, etc. before reuse.
+
+    The first 2**k passes hit every equal-duration stratum once per recording.
+    A smaller distinct value replays the same times with the same sequence of
+    spatial augmentations and source order as the broader-coverage condition.
+    """
+    if not (1 <= distinct <= 128 and distinct & (distinct - 1) == 0) or epoch < 0:
+        raise ValueError("Use a nonnegative pass and a power of two from 1 to 128")
+    jobs = schedule(sources, len(sources), seed + epoch)
+    width = 600 / 128
+    # Reversing the bits visits the most distant half-interval first.
+    offset = int(f"{epoch % distinct:07b}"[::-1], 2)
+    result = []
+    for window in jobs:
+        name = window.source.name
+        rng = random.Random(f"{seed}/{name}/offset")
+        slot = offset ^ rng.randrange(128)
+        jitter = random.Random(f"{seed}/{name}/{slot}/time")
+        # Leave four seconds before the end of each bin for the 2.4 s view.
+        t = slot * width + jitter.uniform(0.0, width - 4.0)
+        result.append(replace(window, seconds=t))
+    return result
 
 
 def decode(window):

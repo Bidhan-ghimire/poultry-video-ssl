@@ -45,16 +45,43 @@ The second budget is cumulative from the start of the first measurement, includi
 
 The benchmark checks every loss, gradient norm and a sample of the parameter delta from every trainable tensor on every step. It also compares complete final student, teacher, predictor and optimizer moment hashes. The validation command uses the two short-run teacher checkpoints. When their tensors and clip lists match, their frozen token cache can be shared. It trains two separately initialized copies of the same attentive head from a matching seed on 600 clips (10% of F03 and F04) and checks all 2,848 F02 validation clips. JARTU is untouched. F02 has no feeding examples, so its macro-F1 covers classes present in ground truth. False positives for absent classes are still counted. This test compares loading strategies within arm B and cannot establish a benefit of SSL.
 
+## Select settings on development data
+
+The [December pilot](pilot-2026-12-17.md) uses a single development split. It reserves JARTU, draws 600 labeled clips from F03 and F04 for each of seeds 234, 235 and 236, and evaluates on all 2,848 eligible F02 clips. Each encoder is frozen for evaluation. A fresh attentive classifier trains for three epochs per draw. Within a draw the labels, initialization, shuffle order and schedule are fixed across teachers.
+
+For a new approved pilot, prepare the deterministic ChickenAct input cache first. This stores about 10.8 GB of resized RGB frames and checks four fresh decodes. The training tokens are shared among the three heads for the same frozen encoder. When the teacher changes, all tokens are recomputed. Big Broiler SSL never reuses teacher features.
+
+```powershell
+& $python -m poultry.devdata
+$run = "runs/my-pilot"
+& $python -m poultry.pilot $run baseline --minutes 60
+& $python -m poultry.pilot $run batch
+& $python -m poultry.pilot $run learn --names cover_1 cover_4 repeat_4 cover_8 repeat_8
+& $python -m poultry.pilot $run confirm
+& $python -m poultry.pilot $run check --names batch_pass2 batch_pass4
+& $python -m poultry.pilot_report $run --verify-teachers
+```
+
+Start with an unused directory. The baseline establishes one cumulative deadline in `budget.json`. Check remaining time and the exit code after each phase. The CPU report can be rebuilt after the deadline. To continue within the budget, request only unfinished checkpoints with `learn --names`. The December pilot added `cover_2 cover_16 repeat_16` after the batch checks and rebuilt the report. This reconstructs the second pass from the shared first checkpoint and continues both eight-pass branches to 16 passes. Each learning checkpoint includes the student, teacher, predictor and AdamW state and consumes about 5.1 GB. Keep the checkpoint files locally.
+
+The `batch` phase times physical batches of 2, 4 and 8 with eight clips per optimizer step. It buffers identical inputs and masks, warms up each condition on a separate model, and repeats the baseline. The `confirm` phase measures a complete pass with the decoders active at physical sizes 2, 4 and 2. The `check` phase probes the two resulting teachers. These speed tests use a different effective batch from the learning experiment and have their own paired comparison.
+
+Each `learn` pass visits all 223 Big Broiler recordings once, giving 112 updates at batch two. The two branches share the first pass. At 2, 4, 8 or 16 passes, `cover` has sampled a distinct window from each half, quarter, eighth or sixteenth of every video. The `repeat` control returns to the first timestamp in each video, varying spatial crops, flips and masks on exactly the same schedule as `cover`. Comparing these branches at the same pass isolates the effect of sampling new moments. Comparing checkpoints within `repeat` measures additional training with fixed timestamps.
+
+The CPU report checks clip membership, order, labels, stored predictions, recomputed metrics, training windows, matched controls and update counts. With `--verify-teachers`, it also matches the complete evaluated encoder tensors to each saved checkpoint. See `summary.json` for paired differences in percentage points. The three draws vary labels and probe initialization together. They share one SSL trajectory per branch and one validation site. After using F02 for development, treat its result in a later four-group analysis as exploratory and report untouched-site performance separately.
+
 ## Adapt and evaluate
 
 The following commands are **separate study runs**. Fix the crop policy, epoch counts, and common label-savings target before inspecting study test results. Use a source audit to establish that the external footage is independent of the downstream test sites. Keep a record of decisions and seeds. The timing deadline does not launch the study.
 
 ```powershell
-& $python -m poultry.adapt --out runs/adaptation --epochs $sslEpochs --workers $workers
+& $python -m poultry.adapt --out runs/adaptation --epochs $sslEpochs --workers $workers --batch 2 --clips-per-recording $clipsPerRecording
 & $python -m poultry.study --adapted runs/adaptation/adapted.pt --out runs/paired --cohort unique --head-epochs $probeEpochs --margin-pp $margin
 ```
 
-Set the four PowerShell variables to the chosen numbers first. Use `--resume` on adaptation to restore the last completed epoch including AdamW state. `--clips` controls windows per epoch. `--pilot` on the study command selects the 10% and 100% budgets only. It still evaluates held-out sites, so avoid using those scores to tune settings.
+Set the five PowerShell variables to the chosen numbers first. Use `--resume` on adaptation to restore the last completed epoch including AdamW state. The original random sampler defaults to `--clips 223` total windows per epoch when `--clips-per-recording` is omitted. The balanced schedule above makes `$sslEpochs * $clipsPerRecording` recording passes. A run of four epochs at one window per recording and one epoch at four windows per recording use the same four recording passes, including a final singleton update in each pass. The grouping controls when checkpoints are written. Add `--distinct-times 1` for the replay control. After 128 passes, reuse requires an explicit power-of-two cap of at most 128.
+
+The separate `--pilot` option on the study command selects the 10% and 100% budgets only. It still evaluates held-out sites, so avoid using those scores to tune settings.
 
 ### What is held fixed
 

@@ -2,6 +2,8 @@
 
 **Study plan · 17 December 2026 · Video classification**
 
+**Development split used on 17 December.** The [parameter pilot](docs/pilot-2026-12-17.md) used F03 and F04 to fit classifiers and F02 for checkpoint comparisons. JARTU remained outside development. Freeze the settings before evaluating JARTU and report that result separately. Because F02 informed model selection, the four-group comparison below is exploratory. A confirmatory claim across several unseen farms needs independent test sites or a protocol that repeats selection entirely inside each training fold.
+
 The primary experiment is continued self-supervised pretraining (SSL) on poultry footage. Vary the number of labeled clips to measure its effect. Keep class-balanced few-shot experiments and architecture comparisons for follow-up work.
 
 ## One checkpoint, two paths

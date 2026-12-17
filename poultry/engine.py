@@ -11,7 +11,7 @@ import numpy as np
 import torch
 
 from .media import decode, schedule
-from .jepa import masks_for
+from .jepa import masks_for, normalize
 
 
 def write_json(path, obj):
@@ -62,11 +62,14 @@ def fingerprints(model):
 
 
 def train_epoch(model, sources, seed, count, batch, workers, deadline=float("inf"),
-                previous_end=None, verify=True):
+                previous_end=None, verify=True, jobs=None, physical=None):
     if batch < 1 or count < 1 or workers < 0:
         raise ValueError("Invalid epoch size, batch size or worker count")
     start = time.perf_counter()
-    jobs = schedule(sources, count, seed)
+    if jobs is None:
+        jobs = schedule(sources, count, seed)
+    if len(jobs) != count:
+        raise ValueError("Window count and epoch length disagree")
     masks = masks_for(batch, count // batch, seed)
     if count % batch:
         masks += masks_for(count % batch, 1, seed + 100000)
@@ -94,7 +97,10 @@ def train_epoch(model, sources, seed, count, batch, workers, deadline=float("inf
                 for mask in pair[0] + pair[1]:
                     data_sha.update(mask.numpy())
             ticks[0].record()
-            loss, norm = model.step(clips, pair)
+            if physical is None:
+                loss, norm = model.step(clips, pair)
+            else:
+                loss, norm = model.step_tensor(normalize(clips, model.device), pair, physical)
             ticks[1].record()
             if verify:
                 new = sample()

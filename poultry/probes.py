@@ -84,26 +84,11 @@ def extract(path, indices, rows, directory, batch=4, workers=4, deadline=float("
     return store
 
 
-def fit(cache, indices, rows, train, test, seed, epochs=3, batch=16, lr=0.001,
-        deadline=float("inf"), keep_predictions=False):
-    if set(train) & set(test) or not train or not test:
-        raise ValueError("Empty or overlapping split")
-    train_sites = {rows[i]["test_site_group"] for i in train}
-    if train_sites & {rows[i]["test_site_group"] for i in test}:
-        raise ValueError("Sites overlap")
-    labels = sorted({row["class"] for row in rows})
-    lookup = {idx: i for i, idx in enumerate(indices)}
-    y = np.array([labels.index(r["class"]) for r in rows], dtype=np.int64)
+def train_head(tokens_for, y, nclasses, train, seed, epochs, batch, lr, deadline):
+    """One seeded attentive classifier. Keep training independent of test labels."""
     deterministic(seed)
-    model = probe(len(labels))
+    model = probe(nclasses)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01, fused=True)
-
-    def logits(items):
-        stored = np.asarray(cache[[lookup[int(i)] for i in items]])
-        tokens = torch.from_numpy(stored).view(torch.bfloat16).cuda()
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            return model(tokens).float()
-
     rng = np.random.default_rng(seed)
     training = []
     for epoch in range(epochs):
@@ -114,19 +99,42 @@ def fit(cache, indices, rows, train, test, seed, epochs=3, batch=16, lr=0.001,
             check_deadline(deadline)
             ids = order[start:start+batch]
             opt.zero_grad(set_to_none=True)
-            loss = F.cross_entropy(logits(ids), torch.from_numpy(y[ids]).cuda())
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                output = model(tokens_for(ids)).float()
+            loss = F.cross_entropy(output, torch.from_numpy(y[ids]).cuda())
             if not torch.isfinite(loss):
                 raise FloatingPointError("Nonfinite classification loss")
             loss.backward()
             opt.step()
             loss_sum += len(ids) * loss.item()
         training.append(loss_sum / len(train))
-    model.eval()
+    return model.eval(), training
+
+
+def fit(cache, indices, rows, train, test, seed, epochs=3, batch=16, lr=0.001,
+        deadline=float("inf"), keep_predictions=False):
+    if set(train) & set(test) or not train or not test:
+        raise ValueError("Empty or overlapping split")
+    train_sites = {rows[i]["test_site_group"] for i in train}
+    if train_sites & {rows[i]["test_site_group"] for i in test}:
+        raise ValueError("Sites overlap")
+    labels = sorted({row["class"] for row in rows})
+    lookup = {idx: i for i, idx in enumerate(indices)}
+    y = np.array([labels.index(r["class"]) for r in rows], dtype=np.int64)
+
+    def tokens_for(items):
+        stored = np.asarray(cache[[lookup[int(i)] for i in items]])
+        return torch.from_numpy(stored).view(torch.bfloat16).cuda()
+
+    model, training = train_head(tokens_for, y, len(labels), train, seed, epochs, batch, lr,
+                                 deadline)
     predicted = []
     with torch.no_grad():
         for start in range(0, len(test), batch):
             check_deadline(deadline)
-            predicted.extend(logits(test[start:start+batch]).argmax(dim=-1).tolist())
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                logits = model(tokens_for(test[start:start+batch])).float()
+            predicted.extend(logits.argmax(dim=-1).tolist())
     result = metrics(y[test], predicted, labels)
     result.update(train=len(train), evaluation=len(test), epochs=epochs, seed=seed,
                   lr=lr, batch=batch, training_loss=training,

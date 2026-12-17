@@ -17,7 +17,9 @@ We plan to start with two copies of the same V-JEPA ViT-L checkpoint. One keeps 
 
 The [experiment guide](docs/experiments.md) covers setup, archive validation, the paired timing test, continued self-supervised training and the frozen classifier comparison. The commands for the study are separate from the benchmark.
 
-The [first timing benchmark](docs/benchmark-2026-12-17.md) measured 3.81× higher training throughput with four decoding workers on a 223-window pass. Both loaders produced identical final model weights. The A/B comparison of label efficiency is still pending.
+The [first timing benchmark](docs/benchmark-2026-12-17.md) measured 3.81× higher training throughput with four decoding workers on a 223-window pass. Both loaders produced identical final model weights.
+
+The [batch size, coverage and duration pilot](docs/pilot-2026-12-17.md) compared the original encoder with checkpoints from 1 to 16 Big Broiler passes. With 10% of the training labels, mean validation macro-F1 on F02 was 34.04% before adaptation, 36.37% after two passes and 36.11% after four. The differences among the first four passes were small. The full label-efficiency study and independent site evaluation are pending.
 
 Use `python -m poultry.prepare` after setup to audit the data and generate nested subsets. The original release and a deduplicated cohort are available for separate comparisons. The published site manifest always describes the original release.
 

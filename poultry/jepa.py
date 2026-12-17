@@ -112,7 +112,7 @@ def ssl_loss(student, teacher, pred, clips, masks):
 
 
 class Adaptation:
-    """One optimizer update per physical batch. No old optimizer or epoch state."""
+    """One AdamW and one EMA update per effective batch, including in timing tests."""
 
     def __init__(self, lr=5e-6, momentum=0.998, device="cuda"):
         init = load_weights()
@@ -133,16 +133,30 @@ class Adaptation:
 
     def step(self, samples, masks):
         clips = normalize(samples, self.device)
+        return self.step_tensor(clips, masks, len(samples))
+
+    def step_tensor(self, clips, masks, microbatch):
+        """Split the already masked batch, accumulating a sample-weighted mean loss."""
+        total = len(clips)
+        if microbatch <= 0 or not total:
+            raise ValueError("Invalid microbatch or empty input")
         self.opt.zero_grad(set_to_none=True)
-        with torch.autocast(self.device, dtype=torch.bfloat16, enabled=self.device == "cuda"):
-            loss = ssl_loss(self.student, self.teacher, self.predictor, clips, masks)
-        loss.backward()
+        pieces = []
+        for start in range(0, total, microbatch):
+            view = clips[start:start+microbatch]
+            pair = [[m[start:start+len(view)] for m in group] for group in masks]
+            with torch.autocast(self.device, dtype=torch.bfloat16, enabled=self.device == "cuda"):
+                loss = ssl_loss(self.student, self.teacher, self.predictor, view, pair)
+            if len(view) != total:
+                loss = loss * (len(view) / total)
+            loss.backward()
+            pieces.append(loss.detach())
         grad = torch.nn.utils.clip_grad_norm_(self.params, 10.0, error_if_nonfinite=True)
         self.opt.step()
         with torch.no_grad():
             torch._foreach_mul_(self.targets, self.momentum)
             torch._foreach_add_(self.targets, self.online, alpha=1 - self.momentum)
-        return loss.detach(), grad.detach()
+        return torch.stack(pieces).sum(), grad.detach()
 
     def state(self):
         return {"encoder": self.student.state_dict(), "predictor": self.predictor.state_dict(),
