@@ -105,6 +105,13 @@ The grouped mode keeps each classifier's training independent. For one teacher a
 
 The two feature caches occupy about 98 GB combined. Full SSL checkpoints, classifier weights and per-clip predictions are local and ignored by Git.
 
+To regenerate the [comparison figure](results/label-efficiency.png) from the verified report, install the optional plotting dependency and run the following commands.
+
+```powershell
+& $python -m pip install matplotlib==3.10.8
+& $python -m poultry.study_figure "$run/report.json" "$run/tables/label-efficiency.png"
+```
+
 ### What is held fixed
 
 - The pilot samples 16 RGB frames every fourth source frame at a random start. It draws a square crop of side 640, 800 or 960 pixels at a random position and applies one horizontal flip decision for the whole sequence. Each crop is resized to 224 × 224. Sampling is uniform over recordings per complete pass. Empty floor and marked birds can occur. Audit crop coverage before settling on this scheme.
