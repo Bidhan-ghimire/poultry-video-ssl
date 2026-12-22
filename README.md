@@ -3,6 +3,7 @@
 [![GitHub clones since tracking began](https://raw.githubusercontent.com/Bidhan-ghimire/Bidhan-ghimire/engagement/poultry-video-ssl/clones.svg)](https://github.com/Bidhan-ghimire/Bidhan-ghimire/tree/engagement/poultry-video-ssl)
 [![Unique cloners over 14 days](https://raw.githubusercontent.com/Bidhan-ghimire/Bidhan-ghimire/engagement/poultry-video-ssl/cloners.svg)](https://github.com/Bidhan-ghimire/Bidhan-ghimire/tree/engagement/poultry-video-ssl)
 [![Repository views since tracking began](https://raw.githubusercontent.com/Bidhan-ghimire/Bidhan-ghimire/engagement/poultry-video-ssl/views.svg)](https://github.com/Bidhan-ghimire/Bidhan-ghimire/tree/engagement/poultry-video-ssl)
+[![I used this research](https://raw.githubusercontent.com/Bidhan-ghimire/Bidhan-ghimire/engagement/poultry-video-ssl/used.svg)](https://github.com/Bidhan-ghimire/Bidhan-ghimire/issues/1#issuecomment-7968586519 "Add a public thumbs-up reaction to this project's comment")
 
 ![Proposed research framework comparing the original V-JEPA encoder with one adapted on unlabeled Big Broiler footage. Both are frozen and evaluated on the same six ChickenAct label budgets at held-out sites.](docs/research-framework.drawio.png)
 
